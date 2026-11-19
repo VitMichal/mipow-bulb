@@ -1,0 +1,228 @@
+import CoreBluetooth
+import SwiftUI
+
+struct DiscoveredBulb: Identifiable, Equatable {
+    let id: UUID
+    let peripheral: CBPeripheral
+    var name: String
+    var rssi: Int
+    var serviceID: String?
+    var isKnownBulb: Bool { serviceID != nil || name.uppercased().contains("PLAYBULB") || name.uppercased().contains("MIPOW") }
+}
+
+@MainActor
+final class BulbManager: NSObject, ObservableObject {
+    enum ConnectionState: Equatable { case disconnected, connecting, connected }
+
+    @Published private(set) var bluetoothState: CBManagerState = .unknown
+    @Published private(set) var isScanning = false
+    @Published private(set) var bulbs: [DiscoveredBulb] = []
+    @Published private(set) var connectionState: ConnectionState = .disconnected
+    @Published private(set) var connectedName: String?
+    @Published private(set) var isColorBulb = true
+    @Published private(set) var battery: Int?
+    @Published var log: [String] = []
+
+    private var central: CBCentralManager!
+    private var peripheral: CBPeripheral?
+    private var characteristics: [String: CBCharacteristic] = [:]
+    private let lastBulbKey = "lastBulbIdentifier"
+
+    override init() {
+        super.init()
+        central = CBCentralManager(delegate: self, queue: .main)
+    }
+
+    // MARK: - Scanning / connection
+
+    func startScan() {
+        guard central.state == .poweredOn else { return }
+        bulbs.removeAll()
+        central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+        isScanning = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.stopScan() }
+    }
+
+    func stopScan() {
+        if central.isScanning { central.stopScan() }
+        isScanning = false
+    }
+
+    func connect(_ bulb: DiscoveredBulb) {
+        stopScan()
+        disconnect()
+        peripheral = bulb.peripheral
+        bulb.peripheral.delegate = self
+        connectionState = .connecting
+        connectedName = bulb.name
+        central.connect(bulb.peripheral)
+        UserDefaults.standard.set(bulb.id.uuidString, forKey: lastBulbKey)
+        append("Connecting to \(bulb.name)…")
+    }
+
+    func disconnect() {
+        if let p = peripheral { central.cancelPeripheralConnection(p) }
+        peripheral = nil
+        characteristics.removeAll()
+        connectionState = .disconnected
+        battery = nil
+    }
+
+    private func reconnectLastBulb() {
+        guard let idString = UserDefaults.standard.string(forKey: lastBulbKey),
+              let id = UUID(uuidString: idString),
+              let p = central.retrievePeripherals(withIdentifiers: [id]).first else { return }
+        peripheral = p
+        p.delegate = self
+        connectionState = .connecting
+        connectedName = p.name ?? "Playbulb"
+        central.connect(p)
+        append("Reconnecting to last bulb \(connectedName ?? "")…")
+    }
+
+    // MARK: - Commands
+
+    func setPower(_ on: Bool, white: UInt8, red: UInt8, green: UInt8, blue: UInt8) {
+        if on {
+            setColor(white: white, red: red, green: green, blue: blue)
+        } else if isColorBulb {
+            write(BulbProtocol.colorPayload(white: 0, red: 0, green: 0, blue: 0), to: BulbProtocol.color)
+        } else {
+            write(BulbProtocol.brightnessPayload(level: 0), to: BulbProtocol.brightness)
+        }
+    }
+
+    func setColor(white: UInt8, red: UInt8, green: UInt8, blue: UInt8) {
+        if isColorBulb {
+            write(BulbProtocol.colorPayload(white: white, red: red, green: green, blue: blue), to: BulbProtocol.color)
+        } else {
+            // Mono bulb: map overall intensity to 0…20 like the Android app does.
+            let level = UInt8((Double(max(white, red, green, blue)) / 255.0 * 20).rounded())
+            write(BulbProtocol.brightnessPayload(level: level), to: BulbProtocol.brightness)
+        }
+    }
+
+    func setEffect(_ effect: BulbProtocol.Effect, white: UInt8, red: UInt8, green: UInt8, blue: UInt8, speed: UInt8) {
+        write(BulbProtocol.effectPayload(white: white, red: red, green: green, blue: blue, effect: effect, speed: speed),
+              to: BulbProtocol.effect)
+    }
+
+    private func write(_ data: Data, to uuid: CBUUID) {
+        let key = BulbProtocol.shortID(uuid)
+        guard let p = peripheral, connectionState == .connected, let ch = characteristics[key] else {
+            append("⚠️ Can't write \(key): not connected or characteristic missing")
+            return
+        }
+        let type: CBCharacteristicWriteType = ch.properties.contains(.writeWithoutResponse) ? .withoutResponse : .withResponse
+        p.writeValue(data, for: ch, type: type)
+        append("→ \(key): \(data.map { String(format: "%02X", $0) }.joined(separator: " "))")
+    }
+
+    private func append(_ line: String) {
+        log.append(line)
+        if log.count > 200 { log.removeFirst(log.count - 200) }
+    }
+}
+
+// MARK: - CBCentralManagerDelegate
+
+extension BulbManager: CBCentralManagerDelegate {
+    nonisolated func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        MainActor.assumeIsolated {
+            bluetoothState = central.state
+            if central.state == .poweredOn {
+                reconnectLastBulb()
+                if connectionState == .disconnected { startScan() }
+            }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
+                                    advertisementData: [String: Any], rssi RSSI: NSNumber) {
+        MainActor.assumeIsolated {
+            let advertised = (advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID]) ?? []
+            let serviceID = advertised.map(BulbProtocol.shortID).first { BulbProtocol.knownServiceIDs.contains($0) }
+            let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name ?? "Unknown"
+            let bulb = DiscoveredBulb(id: peripheral.identifier, peripheral: peripheral, name: name,
+                                      rssi: RSSI.intValue, serviceID: serviceID)
+            if let i = bulbs.firstIndex(where: { $0.id == bulb.id }) {
+                bulbs[i] = bulb
+            } else {
+                bulbs.append(bulb)
+            }
+            bulbs.sort { ($0.isKnownBulb ? 0 : 1, -$0.rssi) < ($1.isKnownBulb ? 0 : 1, -$1.rssi) }
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        MainActor.assumeIsolated {
+            append("Connected, discovering services…")
+            peripheral.discoverServices(nil)
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
+        MainActor.assumeIsolated {
+            append("❌ Failed to connect: \(error?.localizedDescription ?? "unknown")")
+            connectionState = .disconnected
+        }
+    }
+
+    nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
+        MainActor.assumeIsolated {
+            append("Disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
+            if self.peripheral?.identifier == peripheral.identifier {
+                characteristics.removeAll()
+                connectionState = .disconnected
+            }
+        }
+    }
+}
+
+// MARK: - CBPeripheralDelegate
+
+extension BulbManager: CBPeripheralDelegate {
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
+        MainActor.assumeIsolated {
+            for s in peripheral.services ?? [] {
+                append("Service \(BulbProtocol.shortID(s.uuid))")
+                peripheral.discoverCharacteristics(nil, for: s)
+            }
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
+        MainActor.assumeIsolated {
+            for ch in service.characteristics ?? [] {
+                characteristics[BulbProtocol.shortID(ch.uuid)] = ch
+            }
+            let colorKey = BulbProtocol.shortID(BulbProtocol.color)
+            let brightKey = BulbProtocol.shortID(BulbProtocol.brightness)
+            if characteristics[colorKey] != nil || characteristics[brightKey] != nil {
+                isColorBulb = characteristics[colorKey] != nil
+                if connectionState != .connected {
+                    connectionState = .connected
+                    append("Ready (\(isColorBulb ? "color" : "mono") bulb). Characteristics: "
+                           + characteristics.keys.sorted().joined(separator: ", "))
+                }
+            }
+            if let bat = characteristics[BulbProtocol.shortID(BulbProtocol.battery)] {
+                peripheral.readValue(for: bat)
+            }
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
+        MainActor.assumeIsolated {
+            if characteristic.uuid == BulbProtocol.battery, let b = characteristic.value?.first {
+                battery = Int(b)
+            }
+        }
+    }
+
+    nonisolated func peripheral(_ peripheral: CBPeripheral, didWriteValueFor characteristic: CBCharacteristic, error: Error?) {
+        MainActor.assumeIsolated {
+            if let error { append("❌ Write \(BulbProtocol.shortID(characteristic.uuid)) failed: \(error.localizedDescription)") }
+        }
+    }
+}
