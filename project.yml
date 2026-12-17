@@ -1,0 +1,39 @@
+name: MiPowBulb
+options:
+  bundleIdPrefix: local.mipowbulb
+  deploymentTarget:
+    macOS: "13.0"
+    watchOS: "10.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # Set your Apple ID team in Xcode (Signing & Capabilities) to run on a real watch.
+    CODE_SIGN_STYLE: Automatic
+targets:
+  MiPowBulbMac:
+    type: application
+    platform: macOS
+    sources: [Sources/Shared, Sources/macOS]
+    settings:
+      base:
+        PRODUCT_NAME: MiPowBulb
+        PRODUCT_BUNDLE_IDENTIFIER: local.mipowbulb
+        INFOPLIST_FILE: Support/Info.plist
+        ENABLE_HARDENED_RUNTIME: NO
+  MiPowBulbWatch:
+    type: application
+    platform: watchOS
+    sources: [Sources/Shared, Sources/watchOS]
+    settings:
+      base:
+        PRODUCT_NAME: MiPow Bulb
+        PRODUCT_BUNDLE_IDENTIFIER: local.mipowbulb.watch
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: MiPow Bulb
+        INFOPLIST_KEY_WKApplication: YES
+        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
+        INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: MiPow Bulb connects to your Playbulb over Bluetooth to switch it on/off and change its color.
+        TARGETED_DEVICE_FAMILY: "4"
+        SKIP_INSTALL: NO

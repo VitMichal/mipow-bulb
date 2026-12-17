@@ -7,7 +7,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "MiPowBulb",
-            path: "Sources/MiPowBulb",
+            path: "Sources",
+            sources: ["Shared", "macOS"],
             linkerSettings: [
                 // Embed Info.plist (Bluetooth usage string) so the binary also works when run unbundled / from Xcode.
                 .unsafeFlags(["-Xlinker", "-sectcreate", "-Xlinker", "__TEXT",

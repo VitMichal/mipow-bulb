@@ -186,14 +186,6 @@ struct ControlView: View {
 }
 
 extension Color {
-    init(hex: String) {
-        let v = UInt32(hex, radix: 16) ?? 0
-        self.init(.sRGB,
-                  red: Double((v >> 16) & 0xFF) / 255,
-                  green: Double((v >> 8) & 0xFF) / 255,
-                  blue: Double(v & 0xFF) / 255)
-    }
-
     var hexString: String {
         let ns = NSColor(self).usingColorSpace(.sRGB) ?? .black
         let r = Int((ns.redComponent * 255).rounded())

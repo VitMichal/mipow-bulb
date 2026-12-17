@@ -1,5 +1,6 @@
 import CoreBluetooth
-import SwiftUI
+import Foundation
+import Combine
 
 struct DiscoveredBulb: Identifiable, Equatable {
     let id: UUID
