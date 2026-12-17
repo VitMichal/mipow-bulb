@@ -4,17 +4,18 @@ import SwiftUI
 /// Three vertical pages: power, color, effects. The Digital Crown controls the main value on each page.
 struct WatchControlView: View {
     @EnvironmentObject private var manager: BulbManager
+    /// Launch with `-startPage 1` / `2` to open Color / Effects directly (used for README screenshots).
+    @State private var page = UserDefaults.standard.integer(forKey: "startPage")
 
     var body: some View {
-        TabView {
-            PowerPage()
+        TabView(selection: $page) {
+            PowerPage().tag(0)
             if manager.isColorBulb {
-                ColorPage()
-                EffectsPage()
+                ColorPage().tag(1)
+                EffectsPage().tag(2)
             }
         }
         .tabViewStyle(.verticalPage)
-        .navigationTitle(manager.connectedName ?? "Bulb")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { manager.disconnect() } label: { Image(systemName: "xmark") }

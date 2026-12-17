@@ -28,6 +28,10 @@ final class BulbManager: NSObject, ObservableObject {
     private var peripheral: CBPeripheral?
     private var characteristics: [String: CBCharacteristic] = [:]
     private let lastBulbKey = "lastBulbIdentifier"
+    /// Give up on a connection attempt (including service discovery) after this long, then rescan.
+    private let connectTimeout: TimeInterval = 5
+    private var connectTimeoutWork: DispatchWorkItem?
+    private var scanStopWork: DispatchWorkItem?
 
     override init() {
         super.init()
@@ -41,12 +45,35 @@ final class BulbManager: NSObject, ObservableObject {
         bulbs.removeAll()
         central.scanForPeripherals(withServices: nil, options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
         isScanning = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.stopScan() }
+        // Replace any earlier stop timer, so an old one can't end this scan early.
+        scanStopWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.stopScan() }
+        scanStopWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
     }
 
     func stopScan() {
+        scanStopWork?.cancel()
+        scanStopWork = nil
         if central.isScanning { central.stopScan() }
         isScanning = false
+    }
+
+    private func startConnectTimeout() {
+        connectTimeoutWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.connectionState == .connecting else { return }
+            self.append("⏱ No connection after \(Int(self.connectTimeout)) s – giving up and rescanning")
+            self.disconnect()
+            self.startScan()
+        }
+        connectTimeoutWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + connectTimeout, execute: work)
+    }
+
+    private func cancelConnectTimeout() {
+        connectTimeoutWork?.cancel()
+        connectTimeoutWork = nil
     }
 
     func connect(_ bulb: DiscoveredBulb) {
@@ -57,13 +84,16 @@ final class BulbManager: NSObject, ObservableObject {
         connectionState = .connecting
         connectedName = bulb.name
         central.connect(bulb.peripheral)
+        startConnectTimeout()
         UserDefaults.standard.set(bulb.id.uuidString, forKey: lastBulbKey)
         append("Connecting to \(bulb.name)…")
     }
 
     func disconnect() {
+        cancelConnectTimeout()
         if let p = peripheral { central.cancelPeripheralConnection(p) }
         peripheral = nil
+        cancelConnectTimeout()
         characteristics.removeAll()
         connectionState = .disconnected
         battery = nil
@@ -78,6 +108,7 @@ final class BulbManager: NSObject, ObservableObject {
         connectionState = .connecting
         connectedName = p.name ?? "Playbulb"
         central.connect(p)
+        startConnectTimeout()
         append("Reconnecting to last bulb \(connectedName ?? "")…")
     }
 
@@ -132,7 +163,8 @@ extension BulbManager: CBCentralManagerDelegate {
         MainActor.assumeIsolated {
             bluetoothState = central.state
             if central.state == .poweredOn {
-                reconnectLastBulb()
+                // Launch with `-noAutoConnect YES` to stay on the bulb list (used for README screenshots).
+                if !UserDefaults.standard.bool(forKey: "noAutoConnect") { reconnectLastBulb() }
                 if connectionState == .disconnected { startScan() }
             }
         }
@@ -165,7 +197,9 @@ extension BulbManager: CBCentralManagerDelegate {
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
         MainActor.assumeIsolated {
             append("❌ Failed to connect: \(error?.localizedDescription ?? "unknown")")
+            cancelConnectTimeout()
             connectionState = .disconnected
+            startScan()
         }
     }
 
@@ -202,6 +236,7 @@ extension BulbManager: CBPeripheralDelegate {
             if characteristics[colorKey] != nil || characteristics[brightKey] != nil {
                 isColorBulb = characteristics[colorKey] != nil
                 if connectionState != .connected {
+                    cancelConnectTimeout()
                     connectionState = .connected
                     append("Ready (\(isColorBulb ? "color" : "mono") bulb). Characteristics: "
                            + characteristics.keys.sorted().joined(separator: ", "))
