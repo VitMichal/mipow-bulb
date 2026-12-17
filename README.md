@@ -16,7 +16,13 @@ Built with SwiftUI and CoreBluetooth. The Bluetooth protocol was reverse-enginee
 | Battery level (models with a battery) | ✅ | ✅ |
 | Log of the bytes sent | ✅ | – |
 
-The watch app is standalone and doesn't need an iPhone app. It has a bulb list, then three vertical pages: **Power**, **Color** and **Effects**. On each page the Digital Crown controls the main value.
+The watch app is standalone and doesn't need an iPhone app. It has a bulb list, then three vertical pages: **Power**, **Color** and **Effects**. On each page the Digital Crown controls the main value. On the Effects page, **Rainbow** blends smoothly through the colors, and a long press gives the stepped version.
+
+The app icon is drawn by `Support/make_icon.swift`. To regenerate it:
+
+```bash
+swift Support/make_icon.swift Sources/watchOS/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+```
 
 ## Requirements
 
@@ -42,7 +48,11 @@ open "build/MiPow Bulb.app"
 open MiPowBulb.xcodeproj
 ```
 
-1. Select the **MiPowBulbWatch** target, open **Signing & Capabilities**, and choose your Apple ID team. If the bundle ID `local.mipowbulb.watch` is already taken, change it.
+1. Put your Apple developer team ID in `Support/Local.xcconfig` (git-ignored, read by `Support/Signing.xcconfig`):
+   ```bash
+   echo "DEVELOPMENT_TEAM = ABCDE12345" > Support/Local.xcconfig
+   ```
+   Sign in to Xcode with that Apple ID (**Settings → Accounts**). If the bundle ID `local.mipowbulb.watch` is already taken, change it in `project.yml`.
 2. Choose your paired Apple Watch as the run destination and press **Run**.
 
 watchOS keeps the Bluetooth connection only while the app is open on screen. When you raise your wrist again, the app reconnects. The Simulator has no Bluetooth, so a real watch is needed to control a bulb.

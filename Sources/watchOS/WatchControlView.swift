@@ -1,3 +1,4 @@
+import WatchKit
 import SwiftUI
 
 /// Three vertical pages: power, color, effects. The Digital Crown controls the main value on each page.
@@ -117,27 +118,25 @@ private struct EffectsPage: View {
     @State private var running: BulbProtocol.Effect?
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 4) {
-                Text("Speed: \(speedLabel)  ·  Crown").font(.caption2).foregroundStyle(.secondary)
-                ForEach(BulbProtocol.Effect.allCases) { effect in
-                    Button {
-                        running = effect
-                        light.startEffect(effect, on: manager)
-                    } label: {
-                        HStack {
-                            Text(effect.title)
-                            Spacer()
-                            if running == effect { Image(systemName: "checkmark") }
-                        }
-                    }
-                }
-                Button("Stop", role: .destructive) {
-                    running = nil
-                    light.sendNow(to: manager)
+        // A grid instead of a list: everything fits on one screen, because a scroll view inside a
+        // vertical-page TabView can't be scrolled (swipes change page, the Crown sets the speed).
+        // Rainbow blends smoothly by default (Rainbow Fade); a long press gives the stepped Rainbow.
+        VStack(spacing: 6) {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
+                ForEach(Self.tiles) { effect in
+                    EffectTile(title: tileTitle(effect), icon: effect.icon, isActive: isActive(effect),
+                               onTap: { start(effect) },
+                               onLongPress: effect == .rainbowFade ? { start(.rainbow) } : nil)
                 }
             }
+            EffectTile(title: "Stop", icon: "stop.fill", isActive: false, tint: .red, height: 30, horizontal: true,
+                       onTap: {
+                           running = nil
+                           light.sendNow(to: manager)
+                       })
+            Text("Speed: \(speedLabel) · Crown").font(.caption2).foregroundStyle(.secondary)
         }
+        .padding(.horizontal, 4)
         .focusable()
         .digitalCrownRotation($crown, from: BulbProtocol.speedRange.lowerBound, through: BulbProtocol.speedRange.upperBound,
                                by: 5, sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: true)
@@ -148,9 +147,74 @@ private struct EffectsPage: View {
         }
     }
 
+    private static let tiles: [BulbProtocol.Effect] = [.flash, .pulse, .rainbowFade, .candle]
+
+    private func start(_ effect: BulbProtocol.Effect) {
+        running = effect
+        light.startEffect(effect, on: manager)
+    }
+
+    private func isActive(_ tile: BulbProtocol.Effect) -> Bool {
+        tile == .rainbowFade ? (running == .rainbowFade || running == .rainbow) : running == tile
+    }
+
+    private func tileTitle(_ tile: BulbProtocol.Effect) -> String {
+        tile == .rainbowFade && running == .rainbow ? "Steps" : tile.shortTitle
+    }
+
     private var speedLabel: String {
         let r = BulbProtocol.speedRange
         let fraction = (crown - r.lowerBound) / (r.upperBound - r.lowerBound)
         return fraction < 0.33 ? "fast" : fraction < 0.66 ? "medium" : "slow"
+    }
+}
+
+private struct EffectTile: View {
+    let title: String
+    let icon: String
+    let isActive: Bool
+    var tint: Color = .orange
+    var height: CGFloat = 42
+    var horizontal = false
+    let onTap: () -> Void
+    var onLongPress: (() -> Void)?
+
+    var body: some View {
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 2))
+        layout {
+            Image(systemName: icon).font(.system(size: horizontal ? 12 : 15, weight: .semibold))
+            Text(title).font(.system(size: 12, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, minHeight: height)
+        .background(RoundedRectangle(cornerRadius: 10).fill(isActive ? tint.opacity(0.85) : Color.white.opacity(0.14)))
+        .foregroundStyle(isActive ? .black : (tint == .red ? .red : .white))
+        .contentShape(RoundedRectangle(cornerRadius: 10))
+        .onTapGesture(perform: onTap)
+        .onLongPressGesture(minimumDuration: 0.5) {
+            guard let onLongPress else { return }
+            WKInterfaceDevice.current().play(.click)
+            onLongPress()
+        }
+    }
+}
+
+private extension BulbProtocol.Effect {
+    var shortTitle: String {
+        switch self {
+        case .flash: "Flash"
+        case .pulse: "Pulse"
+        case .rainbow: "Steps"
+        case .rainbowFade: "Rainbow"
+        case .candle: "Candle"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .flash: "bolt.fill"
+        case .pulse: "waveform.path"
+        case .rainbow, .rainbowFade: "rainbow"
+        case .candle: "flame.fill"
+        }
     }
 }

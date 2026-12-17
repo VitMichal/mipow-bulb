@@ -16,6 +16,9 @@ targets:
     type: application
     platform: macOS
     sources: [Sources/Shared, Sources/macOS]
+    configFiles:
+      Debug: Support/Signing.xcconfig
+      Release: Support/Signing.xcconfig
     settings:
       base:
         PRODUCT_NAME: MiPowBulb
@@ -26,14 +29,18 @@ targets:
     type: application
     platform: watchOS
     sources: [Sources/Shared, Sources/watchOS]
+    configFiles:
+      Debug: Support/Signing.xcconfig
+      Release: Support/Signing.xcconfig
     settings:
       base:
         PRODUCT_NAME: MiPow Bulb
         PRODUCT_BUNDLE_IDENTIFIER: local.mipowbulb.watch
         GENERATE_INFOPLIST_FILE: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         INFOPLIST_KEY_CFBundleDisplayName: MiPow Bulb
         INFOPLIST_KEY_WKApplication: YES
-        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
+        INFOPLIST_KEY_WKWatchOnly: YES
         INFOPLIST_KEY_NSBluetoothAlwaysUsageDescription: MiPow Bulb connects to your Playbulb over Bluetooth to switch it on/off and change its color.
         TARGETED_DEVICE_FAMILY: "4"
         SKIP_INSTALL: NO
