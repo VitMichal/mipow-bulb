@@ -1,10 +1,10 @@
 import WatchKit
 import SwiftUI
 
-/// Three vertical pages: power, color, effects. The Digital Crown controls the main value on each page.
+/// Vertical pages: power, color, effects, wake-up timer. The Digital Crown controls the main value on each page.
 struct WatchControlView: View {
     @EnvironmentObject private var manager: BulbManager
-    /// Launch with `-startPage 1` / `2` to open Color / Effects directly (used for README screenshots).
+    /// Launch with `-startPage 1` / `2` / `3` to open Color / Effects / Timer directly (used for README screenshots).
     @State private var page = UserDefaults.standard.integer(forKey: "startPage")
 
     var body: some View {
@@ -14,6 +14,7 @@ struct WatchControlView: View {
                 ColorPage().tag(1)
                 EffectsPage().tag(2)
             }
+            TimerPage().tag(3)
         }
         .tabViewStyle(.verticalPage)
         .toolbar {
@@ -115,7 +116,10 @@ private struct ColorPage: View {
 private struct EffectsPage: View {
     @EnvironmentObject private var manager: BulbManager
     @EnvironmentObject private var light: LightSettings
-    @State private var crown = 60.0
+    /// The Crown is read as relative clicks, so the same rotation can drive the effect speed
+    /// or, while a fade-out runs, its remaining minutes.
+    @State private var crownTicks = 0.0
+    @State private var lastTick = 0.0
     @State private var running: BulbProtocol.Effect?
 
     var body: some View {
@@ -129,26 +133,65 @@ private struct EffectsPage: View {
                                onTap: { start(effect) },
                                onLongPress: effect == .rainbowFade ? { start(.rainbow) } : nil)
                 }
+                // Fade out: dims the current color to off over 5 minutes. Tap again to cancel;
+                // while it runs, the Crown sets the minutes left.
+                EffectTile(title: light.fadeRemaining.map(Self.minutesSeconds) ?? "Fade out",
+                           icon: "moon.zzz.fill", isActive: light.fadeRemaining != nil, tint: .indigo,
+                           onTap: {
+                               if light.fadeRemaining != nil {
+                                   light.cancelFadeOut()
+                               } else {
+                                   running = nil
+                                   light.startFadeOut(on: manager)
+                               }
+                           })
             }
             EffectTile(title: "Stop", icon: "stop.fill", isActive: false, tint: .red, height: 30, horizontal: true,
                        onTap: {
                            running = nil
                            light.sendNow(to: manager)
                        })
-            Text("Speed: \(speedLabel) · Crown").font(.caption2).foregroundStyle(.secondary)
+            Text(crownLabel).font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
         .focusable()
-        .digitalCrownRotation($crown, from: BulbProtocol.speedRange.lowerBound, through: BulbProtocol.speedRange.upperBound,
-                               by: 5, sensitivity: .medium, isContinuous: false, isHapticFeedbackEnabled: true)
-        .onAppear { crown = light.speed }
-        .onChange(of: crown) { _, new in
-            light.speed = new
+        .digitalCrownRotation($crownTicks, from: -100_000, through: 100_000, by: 1, sensitivity: .low,
+                               isContinuous: true, isHapticFeedbackEnabled: true)
+        .onChange(of: crownTicks) { _, new in
+            let steps = new.rounded() - lastTick
+            guard steps != 0 else { return }
+            lastTick = new.rounded()
+            crownTurned(by: steps)
+        }
+    }
+
+    private func crownTurned(by steps: Double) {
+        if let remaining = light.fadeRemaining {
+            let minutes = min(Self.maxFadeMinutes, max(1, (remaining / 60).rounded(.up) + steps))
+            light.setFadeRemaining(minutes * 60)
+        } else {
+            let r = BulbProtocol.speedRange
+            light.speed = min(r.upperBound, max(r.lowerBound, light.speed + steps * 5))
             if let running { light.startEffect(running, on: manager) }
         }
     }
 
-    private static let tiles: [BulbProtocol.Effect] = [.flash, .pulse, .rainbowFade, .candle]
+    /// watchOS keeps the app running in the background for at most an hour.
+    private static let maxFadeMinutes = 60.0
+
+    private var crownLabel: String {
+        if let remaining = light.fadeRemaining {
+            return "Fade: \(Int((remaining / 60).rounded(.up))) min · Crown"
+        }
+        return "Speed: \(speedLabel) · Crown"
+    }
+
+    private static let tiles: [BulbProtocol.Effect] = [.flash, .pulse, .rainbowFade]
+
+    private static func minutesSeconds(_ seconds: TimeInterval) -> String {
+        let s = Int(seconds.rounded(.up))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
 
     private func start(_ effect: BulbProtocol.Effect) {
         running = effect
@@ -165,7 +208,7 @@ private struct EffectsPage: View {
 
     private var speedLabel: String {
         let r = BulbProtocol.speedRange
-        let fraction = (crown - r.lowerBound) / (r.upperBound - r.lowerBound)
+        let fraction = (light.speed - r.lowerBound) / (r.upperBound - r.lowerBound)
         return fraction < 0.33 ? "fast" : fraction < 0.66 ? "medium" : "slow"
     }
 }

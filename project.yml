@@ -29,6 +29,12 @@ targets:
     type: application
     platform: watchOS
     sources: [Sources/Shared, Sources/watchOS]
+    info:
+      # Merged with the generated Info.plist. The mindfulness session type lets a
+      # 5-minute fade-out keep running after the wrist goes down.
+      path: Support/Watch-Info.plist
+      properties:
+        WKBackgroundModes: [mindfulness]
     configFiles:
       Debug: Support/Signing.xcconfig
       Release: Support/Signing.xcconfig

@@ -12,11 +12,16 @@ Built with SwiftUI and CoreBluetooth. The Bluetooth protocol was reverse-enginee
 | On / off | ✅ | ✅ |
 | Color | Color picker + presets | Presets; the Digital Crown sets the hue |
 | White LED / brightness (also white-only bulbs) | Slider | Digital Crown |
-| Effects: Flash, Pulse, Rainbow, Rainbow Fade, Candle | ✅ with speed | ✅ the Digital Crown sets the speed |
+| Effects: Flash, Pulse, Rainbow, Rainbow Fade, Candle | ✅ with speed | Flash, Pulse, Rainbow; the Digital Crown sets the speed |
+| Fade out to off (5 min by default, keeps running with the wrist down) | – | ✅ the Digital Crown sets the minutes left |
+| Wake-up timer stored on the bulb (works without the watch) | – | ✅ time, fade-in, color |
 | Battery level (models with a battery) | ✅ | ✅ |
 | Log of the bytes sent | ✅ | – |
 
-The watch app is standalone and doesn't need an iPhone app. It has a bulb list, then three vertical pages: **Power**, **Color** and **Effects**. On each page the Digital Crown controls the main value. On the Effects page, **Rainbow** blends smoothly through the colors, and a long press gives the stepped version.
+The watch app is standalone and doesn't need an iPhone app. It has a bulb list, then four vertical pages: **Power**, **Color**, **Effects** and **Timer**. On each page the Digital Crown controls the main value.
+
+- **Effects:** **Rainbow** blends smoothly through the colors, and a long press gives the stepped version. **Fade out** dims the current color to off over 5 minutes. While it runs, the tile shows a countdown and the Crown changes the minutes left (1–60). The bulb has no fade-out effect of its own, so the watch sends a slightly darker color every second. An extended runtime session (mindfulness type) keeps the app running after the wrist goes down.
+- **Timer:** sets the bulb's built-in wake-up timer. Tap the hours or minutes, turn the Crown to change them, choose a fade-in time, then tap **Set**. The bulb keeps the timer and its own clock, so it turns on even when the watch is away. If the bulb loses power, for example from a wall switch, it forgets both.
 
 The app icon is drawn by `Support/make_icon.swift`. To regenerate it:
 
@@ -89,7 +94,7 @@ Every UUID is a 16-bit Bluetooth SIG-base UUID (`0000xxxx-0000-1000-8000-00805f9
 | `FFFB` | Effect | `[W, R, G, B, mode, 00, speed, 00]`. Modes: 0 Flash, 1 Pulse, 2 Rainbow, 3 Rainbow Fade, 4 Candle. Speed runs from 20 (fast) to 175 (slow). |
 | `2A39` | Brightness on white-only bulbs | `[01, level 0…20]`. 0 turns it off. |
 | `FFFF` | Device name | UTF-8 string |
-| `FFFE` | Current mode | read |
+| `FFFE` | Timers (4 slots; slot 0 = Wake, 1 = Sleep) | Write: `[slot, action, now ss, now mm, now hh, 00, start mm, start hh, W, R, G, B, fade min]`, plus `[repeat, repeat]` on newer models (all except service `FF00`–`FF02`, `FF06`–`FF08`). Action 1 = brighten, 2 = dim, 4 = off. The "now" bytes set the bulb's clock. Read: `[action, hh, mm]` × 4 |
 | `FFF9` | Timer / "security light" schedule | 13 bytes |
 | `2A19` / `2A26` | Battery level / firmware version | read |
 

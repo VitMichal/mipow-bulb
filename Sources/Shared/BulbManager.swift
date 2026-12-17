@@ -22,6 +22,10 @@ final class BulbManager: NSObject, ObservableObject {
     @Published private(set) var connectedName: String?
     @Published private(set) var isColorBulb = true
     @Published private(set) var battery: Int?
+    /// The bulb's wake-up timer as last read from it, or nil if not read (yet) or not supported.
+    @Published private(set) var wakeTimer: BulbProtocol.TimerState?
+    /// The model's 16-bit service ID (e.g. "FF02"); it decides the timer command layout.
+    @Published private(set) var serviceID: String?
     @Published var log: [String] = []
 
     private var central: CBCentralManager!
@@ -83,6 +87,7 @@ final class BulbManager: NSObject, ObservableObject {
         bulb.peripheral.delegate = self
         connectionState = .connecting
         connectedName = bulb.name
+        serviceID = bulb.serviceID
         central.connect(bulb.peripheral)
         startConnectTimeout()
         UserDefaults.standard.set(bulb.id.uuidString, forKey: lastBulbKey)
@@ -97,6 +102,7 @@ final class BulbManager: NSObject, ObservableObject {
         characteristics.removeAll()
         connectionState = .disconnected
         battery = nil
+        wakeTimer = nil
     }
 
     private func reconnectLastBulb() {
@@ -107,6 +113,7 @@ final class BulbManager: NSObject, ObservableObject {
         p.delegate = self
         connectionState = .connecting
         connectedName = p.name ?? "Playbulb"
+        serviceID = nil // learned from the discovered services
         central.connect(p)
         startConnectTimeout()
         append("Reconnecting to last bulb \(connectedName ?? "")…")
@@ -137,6 +144,32 @@ final class BulbManager: NSObject, ObservableObject {
     func setEffect(_ effect: BulbProtocol.Effect, white: UInt8, red: UInt8, green: UInt8, blue: UInt8, speed: UInt8) {
         write(BulbProtocol.effectPayload(white: white, red: red, green: green, blue: blue, effect: effect, speed: speed),
               to: BulbProtocol.effect)
+    }
+
+    /// Sets the bulb's wake-up timer: at hour:minute the light comes on in this color,
+    /// brightening over `fadeMinutes` (0…30). Also sets the bulb's clock to now.
+    func setWakeTimer(hour: Int, minute: Int, white: UInt8, red: UInt8, green: UInt8, blue: UInt8,
+                      fadeMinutes: Int, repeatDaily: Bool = true) {
+        write(BulbProtocol.timerPayload(serviceID: serviceID, hour: hour, minute: minute,
+                                        white: white, red: red, green: green, blue: blue,
+                                        fadeMinutes: fadeMinutes, repeatDaily: repeatDaily),
+              to: BulbProtocol.timer)
+        readTimersSoon()
+    }
+
+    func clearWakeTimer() {
+        write(BulbProtocol.timerOffPayload(serviceID: serviceID), to: BulbProtocol.timer)
+        readTimersSoon()
+    }
+
+    var supportsTimer: Bool { characteristics[BulbProtocol.shortID(BulbProtocol.timer)] != nil }
+
+    private func readTimersSoon() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+            guard let self, let p = self.peripheral,
+                  let ch = self.characteristics[BulbProtocol.shortID(BulbProtocol.timer)] else { return }
+            p.readValue(for: ch)
+        }
     }
 
     private func write(_ data: Data, to uuid: CBUUID) {
@@ -220,7 +253,9 @@ extension BulbManager: CBPeripheralDelegate {
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         MainActor.assumeIsolated {
             for s in peripheral.services ?? [] {
-                append("Service \(BulbProtocol.shortID(s.uuid))")
+                let id = BulbProtocol.shortID(s.uuid)
+                append("Service \(id)")
+                if serviceID == nil, BulbProtocol.knownServiceIDs.contains(id) { serviceID = id }
                 peripheral.discoverCharacteristics(nil, for: s)
             }
         }
@@ -245,6 +280,9 @@ extension BulbManager: CBPeripheralDelegate {
             if let bat = characteristics[BulbProtocol.shortID(BulbProtocol.battery)] {
                 peripheral.readValue(for: bat)
             }
+            if let timer = service.characteristics?.first(where: { $0.uuid == BulbProtocol.timer }) {
+                peripheral.readValue(for: timer)
+            }
         }
     }
 
@@ -252,6 +290,10 @@ extension BulbManager: CBPeripheralDelegate {
         MainActor.assumeIsolated {
             if characteristic.uuid == BulbProtocol.battery, let b = characteristic.value?.first {
                 battery = Int(b)
+            }
+            if characteristic.uuid == BulbProtocol.timer, let data = characteristic.value {
+                append("← FFFE: \(data.map { String(format: "%02X", $0) }.joined(separator: " "))")
+                wakeTimer = BulbProtocol.parseTimer(data)
             }
         }
     }
